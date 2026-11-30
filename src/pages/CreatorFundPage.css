@@ -594,3 +594,113 @@
   z-index: 110;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
 }
+
+/* ---- payouts ---- */
+
+.cf-stats {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.cf-stats div {
+  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+}
+
+.cf-stats dt {
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 12px;
+}
+
+.cf-stats dd {
+  margin-top: 2px;
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.cf-numeric {
+  text-align: right !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.cf-link {
+  color: #00d9ff;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.cf-link:hover {
+  text-decoration: underline;
+}
+
+.cf-file-button {
+  display: inline-block;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.cf-file-button input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cf-file-button:focus-within {
+  outline: 2px solid #00d9ff;
+  outline-offset: 2px;
+}
+
+.cf-file-button-busy {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.cf-modal-wide:has(.cf-preview-scroll) {
+  width: min(1040px, 96vw);
+}
+
+.cf-preview-scroll {
+  max-height: 52vh;
+  margin-top: 12px;
+  overflow: auto;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+}
+
+.cf-preview-scroll thead th {
+  position: sticky;
+  top: 0;
+  background: #2b2b2b;
+}
+
+.cf-row-error {
+  background: rgba(255, 68, 68, 0.08);
+}
+
+.cf-issue-error {
+  color: #ff6b6b;
+}
+
+.cf-issue-ok {
+  color: #2ecc71;
+}
+
+.cf-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 13px;
+}
+
+.cf-break {
+  word-break: break-all;
+}

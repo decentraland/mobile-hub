@@ -6,29 +6,38 @@ import {
   excludePlace,
   getCreators,
   getCycles,
+  getCyclePayouts,
   getCyclePlaces,
   getExclusions,
   getNews,
   getTerms,
   includeCreator,
   includePlace,
+  previewPayouts,
   publishTerms,
   putCycle,
   putNews,
+  recordPayouts,
+  removePayoutUpload,
   runSweep,
   setCreatorStatus,
+  setLeaderboardPublished,
   type AdminCreator,
+  type AdminCyclePayouts,
   type AdminCyclePlace,
   type AuthenticatedFetch,
   type CreatorExclusionReason,
   type Cycle,
   type Exclusions,
   type NewsItem,
+  type PayoutPreview,
+  type PayoutRow,
   type PlaceExclusionReason,
   type SweepResult,
   type Terms,
 } from '../features/creator-fund/api'
 import { creatorsToCsv } from '../features/creator-fund/csv'
+import { parsePayoutsCsv } from '../features/creator-fund/payouts-csv'
 import { isVerified } from '../features/creator-fund/verification'
 import './CreatorFundPage.css'
 
@@ -83,6 +92,10 @@ function formatDate(iso: string | null | undefined): string {
 
 function formatDay(iso: string): string {
   return new Date(iso).toLocaleDateString(undefined, { dateStyle: 'medium' })
+}
+
+function formatUsdc(amount: number): string {
+  return `${amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USDC`
 }
 
 function formatPool(pool: number | null): string {
@@ -206,6 +219,16 @@ export const CreatorFundPage: FC = () => {
               authenticatedFetch={authenticatedFetch}
               ask={ask}
             />
+            <PayoutsSection
+              cycles={data.cycles}
+              generation={generation}
+              authenticatedFetch={authenticatedFetch}
+              ask={ask}
+              onWritten={message => {
+                setToast(message)
+                reload()
+              }}
+            />
             <SweepSection authenticatedFetch={authenticatedFetch} ask={ask} />
           </>
         )}
@@ -312,6 +335,7 @@ const CyclesSection: FC<SectionProps & { cycles: Cycle[] }> = ({ cycles, authent
             <th>Start</th>
             <th>End</th>
             <th>Pool</th>
+            <th>Payout date</th>
             <th>Status</th>
             <th />
           </tr>
@@ -323,6 +347,7 @@ const CyclesSection: FC<SectionProps & { cycles: Cycle[] }> = ({ cycles, authent
               <td>{formatDate(cycle.start_at)}</td>
               <td>{formatDate(cycle.end_at)}</td>
               <td>{formatPool(cycle.pool_usdc)}</td>
+              <td>{cycle.payout_at ? formatDay(cycle.payout_at) : '—'}</td>
               <td>
                 <span className={`cf-badge cf-badge-${cycle.status}`}>{cycle.status}</span>
               </td>
@@ -335,7 +360,7 @@ const CyclesSection: FC<SectionProps & { cycles: Cycle[] }> = ({ cycles, authent
           ))}
           {cycles.length === 0 && (
             <tr>
-              <td colSpan={6} className="cf-empty">
+              <td colSpan={7} className="cf-empty">
                 No cycles yet. Create the first one so creators have something to join.
               </td>
             </tr>
@@ -370,10 +395,12 @@ const CycleEditor: FC<{
   const [startAt, setStartAt] = useState(cycle ? toLocalInput(cycle.start_at) : '')
   const [endAt, setEndAt] = useState(cycle ? toLocalInput(cycle.end_at) : '')
   const [pool, setPool] = useState(cycle?.pool_usdc === null || cycle === null ? '' : String(cycle.pool_usdc))
+  const [payoutAt, setPayoutAt] = useState(cycle?.payout_at ? toLocalInput(cycle.payout_at) : '')
   const [touched, setTouched] = useState(false)
 
   const start = startAt ? new Date(startAt) : null
   const end = endAt ? new Date(endAt) : null
+  const payout = payoutAt ? new Date(payoutAt) : null
   const poolValue = pool.trim() === '' ? null : Number(pool)
   const overlap =
     start && end
@@ -384,24 +411,32 @@ const CycleEditor: FC<{
     start: !start ? 'Pick when the cycle starts' : null,
     end: !end ? 'Pick when the cycle ends' : start && end <= start ? 'Must be after the start' : overlap ? `Overlaps cycle ${overlap.id}` : null,
     pool: poolValue !== null && (!Number.isFinite(poolValue) || poolValue < 0) ? 'A non-negative amount, or empty' : null,
+    payout: payout && end && payout < end ? 'Must not be before the cycle ends' : null,
   }
-  const valid = !errors.start && !errors.end && !errors.pool
+  const valid = !errors.start && !errors.end && !errors.pool && !errors.payout
 
   const submit = () => {
     setTouched(true)
     if (!valid || !start || !end) return
-    const input = { start_at: start.toISOString(), end_at: end.toISOString(), pool_usdc: poolValue }
+    const input = {
+      start_at: start.toISOString(),
+      end_at: end.toISOString(),
+      pool_usdc: poolValue,
+      payout_at: payout?.toISOString() ?? null,
+    }
     const changes: Change[] = cycle
       ? [
           { label: 'Start', before: formatDate(cycle.start_at), after: formatDate(input.start_at) },
           { label: 'End', before: formatDate(cycle.end_at), after: formatDate(input.end_at) },
           { label: 'Pool', before: formatPool(cycle.pool_usdc), after: formatPool(poolValue) },
+          { label: 'Payout date', before: formatDate(cycle.payout_at), after: formatDate(input.payout_at) },
         ].filter(change => change.before !== change.after)
       : [
           { label: 'Id', after: String(id) },
           { label: 'Start', after: formatDate(input.start_at) },
           { label: 'End', after: formatDate(input.end_at) },
           { label: 'Pool', after: formatPool(poolValue) },
+          { label: 'Payout date', after: formatDate(input.payout_at) },
         ]
     onSubmit({
       title: cycle ? `Update cycle ${id}` : `Create cycle ${id}`,
@@ -415,7 +450,7 @@ const CycleEditor: FC<{
 
   return (
     <Dialog title={cycle ? `Edit cycle ${id}` : `New cycle ${id}`} onClose={onClose}>
-      {closed && <div className="cf-warning">This cycle is closed: its dates are frozen, only the pool can change.</div>}
+      {closed && <div className="cf-warning">This cycle is closed: its dates are frozen, only the pool and the payout date can change.</div>}
       <div className="cf-fields">
         <Field label="Start" error={touched ? errors.start : null}>
           <input
@@ -440,6 +475,13 @@ const CycleEditor: FC<{
             onChange={e => setPool(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && submit()}
           />
+        </Field>
+        <Field
+          label="Payout date"
+          hint="When creators can expect to be paid. Leave empty until announced."
+          error={touched ? errors.payout : null}
+        >
+          <input aria-label="Cycle payout date" type="datetime-local" value={payoutAt} onChange={e => setPayoutAt(e.target.value)} />
         </Field>
       </div>
       <div className="cf-modal-actions">
@@ -1063,6 +1105,396 @@ const CyclePlacesSection: FC<SectionProps & { cycles: Cycle[]; excluded: Set<str
         />
       )}
     </Section>
+  )
+}
+
+/* ---------------------------------- payouts ---------------------------------- */
+
+type UploadState =
+  | { status: 'idle' }
+  | { status: 'reading' }
+  | { status: 'error'; message: string }
+  | { status: 'preview'; rows: PayoutRow[]; preview: PayoutPreview }
+
+function placeLocation(place: { world: string | null; base_position: string | null }): string {
+  return [place.world, place.base_position].filter(Boolean).join(' · ')
+}
+
+/** The link's text is its hash. A link the service refused is shown as text, never as something to click. */
+const TxLink: FC<{ url: string; refused?: boolean }> = ({ url, refused }) => {
+  const hash = url.slice(url.lastIndexOf('/') + 1)
+  const label = hash.length > 14 ? `${hash.slice(0, 8)}…${hash.slice(-4)}` : hash
+  return !refused && url.startsWith('https://') ? (
+    <a className="cf-link" href={url} target="_blank" rel="noopener noreferrer">
+      {label} ↗
+    </a>
+  ) : (
+    <span className="cf-muted cf-break">{url || '—'}</span>
+  )
+}
+
+const PayoutsSection: FC<
+  SectionProps & { cycles: Cycle[]; generation: number; onWritten: (message: string) => void }
+> = ({ cycles, generation, authenticatedFetch, ask, onWritten }) => {
+  const closed = cycles.filter(cycle => cycle.status === 'closed')
+  const latest = closed[closed.length - 1]
+  const [chosenId, setChosenId] = useState<number | null>(latest?.id ?? null)
+  const cycleId = closed.some(cycle => cycle.id === chosenId) ? chosenId : (latest?.id ?? null)
+  const [loaded, setLoaded] = useState<{ cycleId: number; data?: AdminCyclePayouts; error?: string } | null>(null)
+  const [upload, setUpload] = useState<UploadState>({ status: 'idle' })
+  const data = loaded?.cycleId === cycleId ? loaded.data : undefined
+  const error = loaded?.cycleId === cycleId ? loaded.error : undefined
+
+  useEffect(() => {
+    if (cycleId === null) return
+    let cancelled = false
+    getCyclePayouts(authenticatedFetch, cycleId)
+      .then(payouts => ({ cycleId, data: payouts }))
+      .catch((err: unknown) => ({ cycleId, error: errorMessage(err, 'Failed to load the payments') }))
+      .then(result => {
+        if (!cancelled) setLoaded(result)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [authenticatedFetch, cycleId, generation])
+
+  if (cycleId === null) {
+    return (
+      <Section title="Payouts" hint="What each closed cycle paid, per place.">
+        <div className="cf-empty">Payments are recorded once a cycle has closed.</div>
+      </Section>
+    )
+  }
+
+  const readFile = async (file: File) => {
+    setUpload({ status: 'reading' })
+    const parsed = parsePayoutsCsv(await file.text())
+    if ('error' in parsed) {
+      setUpload({ status: 'error', message: parsed.error })
+      return
+    }
+    try {
+      const preview = await previewPayouts(authenticatedFetch, cycleId, parsed.rows)
+      setUpload({ status: 'preview', rows: parsed.rows, preview })
+    } catch (err) {
+      setUpload({ status: 'error', message: errorMessage(err, 'The file could not be previewed') })
+    }
+  }
+
+  const paid = data?.places.filter(place => place.payout !== null) ?? []
+  const published = Boolean(data?.cycle.leaderboard_published_at)
+  const uploads = [...new Set(paid.map(place => place.payout?.upload_id))].flatMap(uploadId => {
+    const rows = paid.filter(place => place.payout?.upload_id === uploadId)
+    const first = rows[0]?.payout
+    return uploadId && first
+      ? [
+          {
+            id: uploadId,
+            uploadedAt: first.uploaded_at,
+            uploadedBy: first.uploaded_by,
+            rows: rows.length,
+            total: rows.reduce((sum, place) => sum + Math.round((place.payout?.amount_usdc ?? 0) * 100), 0) / 100,
+          },
+        ]
+      : []
+  })
+
+  const toggleLeaderboard = () =>
+    ask({
+      title: published ? `Hide the leaderboard of cycle ${cycleId}` : `Publish the leaderboard of cycle ${cycleId}`,
+      confirmLabel: published ? 'Hide leaderboard' : 'Publish leaderboard',
+      changes: [{ label: 'Leaderboard', before: published ? 'public' : 'hidden', after: published ? 'hidden' : 'public' }],
+      warning: published
+        ? undefined
+        : 'Anyone can then see the 20 highest-paid places of this cycle and what each earned. No creator or wallet is shown.',
+      success: published ? 'Leaderboard hidden' : 'Leaderboard published',
+      run: () => setLeaderboardPublished(authenticatedFetch, cycleId, !published).then(() => undefined),
+    })
+
+  return (
+    <Section
+      title="Payouts"
+      hint="What each closed cycle paid, per place. Upload a CSV with place_id, amount_usdc, tx_url and paid_to; it is previewed before anything is recorded."
+      action={
+        <label className={`cf-button-primary cf-file-button ${upload.status === 'reading' ? 'cf-file-button-busy' : ''}`}>
+          {upload.status === 'reading' ? 'Reading…' : 'Upload payments'}
+          <input
+            aria-label="Payments CSV"
+            type="file"
+            accept=".csv,text/csv"
+            disabled={upload.status === 'reading'}
+            onChange={e => {
+              const file = e.target.files?.[0]
+              // Cleared so choosing the same file again, once fixed, fires another change.
+              e.target.value = ''
+              if (file) void readFile(file)
+            }}
+          />
+        </label>
+      }
+    >
+      <div className="cf-toolbar">
+        <select aria-label="Payouts cycle" value={cycleId} onChange={e => setChosenId(Number(e.target.value))}>
+          {closed.map(cycle => (
+            <option key={cycle.id} value={cycle.id}>
+              Cycle {cycle.id}: {formatDay(cycle.start_at)} → {formatDay(cycle.end_at)}
+            </option>
+          ))}
+        </select>
+        {data && (
+          <button className="cf-button-secondary" onClick={toggleLeaderboard} disabled={!published && paid.length === 0}>
+            {published ? 'Hide leaderboard' : 'Publish leaderboard'}
+          </button>
+        )}
+      </div>
+      {upload.status === 'error' && (
+        <div className="cf-error" role="alert">
+          {upload.message}
+        </div>
+      )}
+      {error && <div className="cf-error">{error}</div>}
+      {!data && !error && <div className="cf-loading">Loading…</div>}
+      {data && (
+        <>
+          <dl className="cf-stats">
+            <div>
+              <dt>Pool</dt>
+              <dd>{formatPool(data.cycle.pool_usdc)}</dd>
+            </div>
+            <div>
+              <dt>Paid</dt>
+              <dd>{formatUsdc(data.paid_usdc)}</dd>
+            </div>
+            <div>
+              <dt>Places paid</dt>
+              <dd>
+                {paid.length} of {data.places.length}
+              </dd>
+            </div>
+            <div>
+              <dt>Leaderboard</dt>
+              <dd>{published ? 'public' : 'hidden'}</dd>
+            </div>
+          </dl>
+          <table className="cf-table">
+            <thead>
+              <tr>
+                <th>Place</th>
+                <th>Creator</th>
+                <th className="cf-numeric">Paid</th>
+                <th>Paid to</th>
+                <th>Transaction</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.places.map(place => (
+                <tr key={`${place.place_id}:${place.address}`} className={place.payout ? '' : 'cf-row-muted'}>
+                  <td>
+                    <strong>{place.title ?? place.place_id}</strong>
+                    <div className="cf-muted">{placeLocation(place)}</div>
+                  </td>
+                  <td>
+                    {place.first_name} {place.last_name}
+                    <div className="cf-muted">
+                      <code title={place.address}>{shortAddress(place.address)}</code>
+                    </div>
+                  </td>
+                  <td className="cf-numeric cf-nowrap">{place.payout ? formatUsdc(place.payout.amount_usdc) : '—'}</td>
+                  <td>{place.payout ? <code title={place.payout.paid_to}>{shortAddress(place.payout.paid_to)}</code> : '—'}</td>
+                  <td>{place.payout ? <TxLink url={place.payout.tx_url} /> : '—'}</td>
+                </tr>
+              ))}
+              {data.places.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="cf-empty">
+                    No place was in the programme when this cycle closed.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+          {uploads.length > 0 && (
+            <>
+              <h3>Uploads</h3>
+              <ul className="cf-list">
+                {uploads.map(item => (
+                  <li key={item.id}>
+                    <div className="cf-list-main">
+                      {item.rows} payment{item.rows === 1 ? '' : 's'}, {formatUsdc(item.total)}
+                      <div className="cf-muted">
+                        {formatDate(item.uploadedAt)} by <code title={item.uploadedBy}>{shortAddress(item.uploadedBy)}</code>
+                      </div>
+                    </div>
+                    <button
+                      className="cf-button-danger-outline"
+                      aria-label={`Remove upload of ${formatDate(item.uploadedAt)}`}
+                      onClick={() =>
+                        ask({
+                          title: 'Remove upload',
+                          confirmLabel: 'Remove payments',
+                          changes: [
+                            { label: 'Cycle', after: String(cycleId) },
+                            { label: 'Payments', before: `${item.rows} recorded`, after: 'removed' },
+                            { label: 'Total', before: formatUsdc(item.total), after: 'removed' },
+                          ],
+                          warning: 'Creators stop seeing these payments in Creator Hub, and the leaderboard loses them.',
+                          danger: true,
+                          success: 'Upload removed',
+                          run: () => removePayoutUpload(authenticatedFetch, cycleId, item.id),
+                        })
+                      }
+                    >
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+        </>
+      )}
+      {upload.status === 'preview' && (
+        <PayoutPreviewDialog
+          cycleId={cycleId}
+          rows={upload.rows}
+          preview={upload.preview}
+          authenticatedFetch={authenticatedFetch}
+          onClose={() => setUpload({ status: 'idle' })}
+          onRecorded={inserted => {
+            setUpload({ status: 'idle' })
+            onWritten(`${inserted} payment${inserted === 1 ? '' : 's'} recorded for cycle ${cycleId}`)
+          }}
+        />
+      )}
+    </Section>
+  )
+}
+
+/** The review step of an upload: every row as the service resolved it, and Record only when none is refused. */
+const PayoutPreviewDialog: FC<{
+  cycleId: number
+  rows: PayoutRow[]
+  preview: PayoutPreview
+  authenticatedFetch: AuthenticatedFetch
+  onClose: () => void
+  onRecorded: (inserted: number) => void
+}> = ({ cycleId, rows, preview, authenticatedFetch, onClose, onRecorded }) => {
+  const [problemsOnly, setProblemsOnly] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
+  const shown = problemsOnly ? preview.rows.filter(row => row.errors.length + row.warnings.length > 0) : preview.rows
+  const blocked = preview.error_rows > 0 || preview.new_rows === 0
+
+  const record = async () => {
+    setSaving(true)
+    setFailure(null)
+    try {
+      const result = await recordPayouts(authenticatedFetch, cycleId, rows)
+      onRecorded(result.inserted)
+    } catch (err) {
+      setFailure(errorMessage(err, 'The payments were not recorded'))
+      setSaving(false)
+    }
+  }
+
+  return (
+    <Dialog title={`Payments for cycle ${cycleId}`} onClose={saving ? () => undefined : onClose} wide>
+      {preview.error_rows > 0 ? (
+        <div className="cf-error" role="alert">
+          {preview.error_rows} of {preview.rows.length} rows cannot be recorded. Fix the file and upload it again; nothing
+          has been written.
+        </div>
+      ) : (
+        <p className="cf-modal-subject">
+          {preview.new_rows} payment{preview.new_rows === 1 ? '' : 's'} to record, {formatUsdc(preview.total_usdc)}
+          {preview.recorded_rows > 0 && `. ${preview.recorded_rows} already recorded and skipped`}.
+        </p>
+      )}
+      {preview.warnings.map(warning => (
+        <div key={warning} className="cf-warning">
+          {warning}
+        </div>
+      ))}
+      {preview.error_rows > 0 && (
+        <label className="cf-check">
+          <input type="checkbox" checked={problemsOnly} onChange={e => setProblemsOnly(e.target.checked)} /> Only rows with
+          problems
+        </label>
+      )}
+      <div className="cf-preview-scroll">
+        <table className="cf-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Place</th>
+              <th>Creator</th>
+              <th className="cf-numeric">Amount</th>
+              <th>Paid to</th>
+              <th>Transaction</th>
+              <th>Result</th>
+            </tr>
+          </thead>
+          <tbody>
+            {shown.map(row => (
+              <tr key={row.row} className={row.errors.length > 0 ? 'cf-row-error' : ''}>
+                <td className="cf-muted">{row.row}</td>
+                <td>
+                  <strong>{row.title ?? (row.place_id || '(no place id)')}</strong>
+                  <div className="cf-muted">{placeLocation(row)}</div>
+                </td>
+                <td className="cf-nowrap">
+                  {row.creator ? (
+                    <>
+                      {row.creator.first_name} {row.creator.last_name}
+                      <div className="cf-muted">
+                        <code title={row.creator.address}>{shortAddress(row.creator.address)}</code>
+                      </div>
+                    </>
+                  ) : (
+                    '—'
+                  )}
+                </td>
+                <td className="cf-numeric cf-nowrap">{row.amount_usdc || '—'}</td>
+                <td className="cf-nowrap">
+                  <code title={row.paid_to}>{row.paid_to.length > 12 ? shortAddress(row.paid_to) : row.paid_to || '—'}</code>
+                </td>
+                <td>
+                  <TxLink url={row.tx_url} refused={row.errors.some(issue => issue.code === 'invalid_tx_url')} />
+                </td>
+                <td>
+                  {row.errors.map(issue => (
+                    <div key={issue.code} className="cf-issue-error">
+                      {issue.message}
+                    </div>
+                  ))}
+                  {row.warnings.map(issue => (
+                    <div key={issue.code} className="cf-todo">
+                      {issue.message}
+                    </div>
+                  ))}
+                  {row.errors.length === 0 &&
+                    (row.recorded ? <span className="cf-muted">already recorded</span> : <span className="cf-issue-ok">ready</span>)}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {failure && <div className="cf-error">{failure}</div>}
+      <div className="cf-modal-actions">
+        <button className="cf-button-secondary" onClick={onClose} disabled={saving}>
+          Cancel
+        </button>
+        <button className="cf-button-primary" onClick={record} disabled={blocked || saving}>
+          {saving
+            ? 'Recording…'
+            : blocked
+              ? 'Record payments'
+              : `Record ${preview.new_rows} payment${preview.new_rows === 1 ? '' : 's'}`}
+        </button>
+      </div>
+    </Dialog>
   )
 }
 

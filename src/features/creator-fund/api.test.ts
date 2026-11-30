@@ -11,7 +11,7 @@ function response(status: number, body?: unknown): Response {
   } as Response
 }
 
-const CYCLE = { start_at: '2026-11-01T00:00:00.000Z', end_at: '2026-11-15T00:00:00.000Z', pool_usdc: 10000 }
+const CYCLE = { start_at: '2026-11-01T00:00:00.000Z', end_at: '2026-11-15T00:00:00.000Z', pool_usdc: 10000, payout_at: null }
 
 afterEach(() => {
   vi.unstubAllGlobals()
