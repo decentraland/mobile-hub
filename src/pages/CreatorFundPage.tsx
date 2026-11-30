@@ -28,7 +28,7 @@ import {
   type SweepResult,
   type Terms,
 } from '../features/creator-fund/api'
-import { creatorsToCsv } from '../features/creator-fund/csv'
+import { creatorsToCsv, cyclePlacesToCsv } from '../features/creator-fund/csv'
 import { isVerified } from '../features/creator-fund/verification'
 import './CreatorFundPage.css'
 
@@ -98,6 +98,15 @@ function toLocalInput(iso: string): string {
 
 function errorMessage(err: unknown, fallback: string): string {
   return err instanceof Error ? err.message : fallback
+}
+
+function downloadCsv(content: string, filename: string): void {
+  const url = URL.createObjectURL(new Blob([content], { type: 'text/csv' }))
+  const link = document.createElement('a')
+  link.href = url
+  link.download = filename
+  link.click()
+  URL.revokeObjectURL(url)
 }
 
 function nextId(items: Array<{ id: number }>): number {
@@ -228,23 +237,67 @@ interface SectionProps {
   ask: (action: Action) => void
 }
 
+const COLLAPSED_KEY = 'creator-fund-collapsed-sections'
+
+/** The section names the admin left collapsed in this browser. Storage that fails reads as none. */
+function readCollapsed(): string[] {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? '[]')
+    return Array.isArray(stored) ? stored.filter((name): name is string => typeof name === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function writeCollapsed(names: string[]): void {
+  try {
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify(names))
+  } catch {
+    // The choice then lasts until the page reloads.
+  }
+}
+
+/**
+ * A section that folds to its header. Its rows are not rendered while it is folded, which is what
+ * makes a page with hundreds of them quick to cross. The name is the title without its count, so the
+ * choice survives the count changing.
+ */
 const Section: FC<{ title: string; hint?: string; action?: ReactNode; children: ReactNode }> = ({
   title,
   hint,
   action,
   children,
-}) => (
-  <section className="cf-section">
-    <div className="cf-section-head">
-      <div>
-        <h2>{title}</h2>
-        {hint && <p className="cf-hint">{hint}</p>}
+}) => {
+  const name = title.replace(/\s*\(.*$/, '')
+  const [collapsed, setCollapsed] = useState(() => readCollapsed().includes(name))
+
+  const toggle = () => {
+    const next = !collapsed
+    setCollapsed(next)
+    const others = readCollapsed().filter(other => other !== name)
+    writeCollapsed(next ? [...others, name] : others)
+  }
+
+  return (
+    <section className={`cf-section ${collapsed ? 'cf-section-collapsed' : ''}`}>
+      <div className="cf-section-head">
+        <div>
+          <h2>
+            <button className="cf-section-toggle" aria-expanded={!collapsed} onClick={toggle}>
+              <svg className="cf-section-chevron" viewBox="0 0 16 16" aria-hidden="true">
+                <path d="M3.5 6l4.5 4.5L12.5 6" />
+              </svg>
+              {title}
+            </button>
+          </h2>
+          {hint && !collapsed && <p className="cf-hint">{hint}</p>}
+        </div>
+        {!collapsed && action}
       </div>
-      {action}
-    </div>
-    {children}
-  </section>
-)
+      {!collapsed && children}
+    </section>
+  )
+}
 
 /** The shell every editor shares: backdrop, Escape to close, the first field focused. */
 const Dialog: FC<{ title: string; onClose: () => void; children: ReactNode; wide?: boolean }> = ({
@@ -723,14 +776,8 @@ const CreatorsSection: FC<SectionProps & { creators: AdminCreator[]; excluded: S
 
   const verified = creators.filter(isVerified).length
 
-  const exportCsv = () => {
-    const url = URL.createObjectURL(new Blob([creatorsToCsv(shown)], { type: 'text/csv' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = `creator-fund-creators-${new Date().toISOString().slice(0, 10)}.csv`
-    link.click()
-    URL.revokeObjectURL(url)
-  }
+  const exportCsv = () =>
+    downloadCsv(creatorsToCsv(shown), `creator-fund-creators-${new Date().toISOString().slice(0, 10)}.csv`)
 
   const toggleStatus = (creator: AdminCreator) => {
     const suspend = creator.status === 'active'
@@ -971,6 +1018,19 @@ const CyclePlacesSection: FC<SectionProps & { cycles: Cycle[]; excluded: Set<str
     <Section
       title={places ? `Cycle snapshot (${places.length} place${places.length === 1 ? '' : 's'})` : 'Cycle snapshot'}
       hint="Every owned place as the join and the sweep recorded it. Collaborator places never earn, so they are not here. Exclude a place from its row."
+      action={
+        <button
+          className="cf-button-secondary"
+          disabled={!places || places.length === 0 || cycleId === null}
+          onClick={() => {
+            if (places && cycleId !== null) {
+              downloadCsv(cyclePlacesToCsv(cycleId, places), `creator-fund-cycle-${cycleId}-places.csv`)
+            }
+          }}
+        >
+          Export CSV{places ? ` (${places.length})` : ''}
+        </button>
+      }
     >
       <div className="cf-toolbar">
         <select aria-label="Snapshot cycle" value={cycleId ?? ''} onChange={e => setCycleId(Number(e.target.value))}>
