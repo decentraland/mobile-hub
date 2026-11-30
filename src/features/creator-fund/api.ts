@@ -114,6 +114,8 @@ export interface CycleInput {
 /** One row of the payments CSV. The amount stays a string so it never passes through a float. */
 export interface PayoutRow {
   place_id: string
+  /** The holder the row pays; only needed when several wallets held the place in the cycle. */
+  owner?: string
   amount_usdc: string
   tx_url: string
   paid_to: string
@@ -325,13 +327,34 @@ export const previewPayouts = (
 ): Promise<PayoutPreview> =>
   sendJson<PayoutPreview>(authenticatedFetch, 'POST', `${ADMIN}/cycles/${cycleId}/payouts/preview`, { rows })
 
-/** Records every row or none. A cycle takes one upload: a second one is refused until the first is removed. */
-export const recordPayouts = (
+export type RecordOutcome = { recorded: true; upload: PayoutUpload } | { recorded: false; preview: PayoutPreview }
+
+/**
+ * Records every row or none. A cycle takes one upload: a second one is refused until the first is
+ * removed. Rows the service refuses at this point, because something changed since the preview, come
+ * back as its own preview, so the reasons can be shown instead of a bare refusal.
+ */
+export async function recordPayouts(
   authenticatedFetch: AuthenticatedFetch,
   cycleId: number,
   rows: PayoutRow[]
-): Promise<PayoutUpload> =>
-  sendJson<PayoutUpload>(authenticatedFetch, 'POST', `${ADMIN}/cycles/${cycleId}/payouts`, { rows })
+): Promise<RecordOutcome> {
+  const raw = JSON.stringify({ rows })
+  const response = await authenticatedFetch(
+    `${ADMIN}/cycles/${cycleId}/payouts`,
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: raw },
+    { hashPayload: hashPayload(raw) }
+  )
+  if (response.status === 409) {
+    const body = (await response.json()) as { error?: string; message?: string; preview?: PayoutPreview }
+    if (body.preview) {
+      return { recorded: false, preview: body.preview }
+    }
+    throw new Error(body.message ?? body.error ?? 'HTTP 409')
+  }
+
+  return { recorded: true, upload: await readJson<PayoutUpload>(response) }
+}
 
 export const removePayoutUpload = (
   authenticatedFetch: AuthenticatedFetch,

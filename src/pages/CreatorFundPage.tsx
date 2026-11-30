@@ -1170,11 +1170,12 @@ const CyclePlacesSection: FC<SectionProps & { cycles: Cycle[]; excluded: Set<str
 
 /* ---------------------------------- payouts ---------------------------------- */
 
+/** An upload belongs to the cycle it was previewed against, whatever the picker shows afterwards. */
 type UploadState =
   | { status: 'idle' }
   | { status: 'reading' }
   | { status: 'error'; message: string }
-  | { status: 'preview'; rows: PayoutRow[]; preview: PayoutPreview }
+  | { status: 'preview'; cycleId: number; rows: PayoutRow[]; preview: PayoutPreview }
 
 function placeLocation(place: { world: string | null; base_position: string | null }): string {
   return [place.world, place.base_position].filter(Boolean).join(' · ')
@@ -1229,14 +1230,14 @@ const PayoutsSection: FC<
 
   const readFile = async (file: File) => {
     setUpload({ status: 'reading' })
-    const parsed = parsePayoutsCsv(await file.text())
-    if ('error' in parsed) {
-      setUpload({ status: 'error', message: parsed.error })
-      return
-    }
     try {
+      const parsed = parsePayoutsCsv(await file.text())
+      if ('error' in parsed) {
+        setUpload({ status: 'error', message: parsed.error })
+        return
+      }
       const preview = await previewPayouts(authenticatedFetch, cycleId, parsed.rows)
-      setUpload({ status: 'preview', rows: parsed.rows, preview })
+      setUpload({ status: 'preview', cycleId, rows: parsed.rows, preview })
     } catch (err) {
       setUpload({ status: 'error', message: errorMessage(err, 'The file could not be previewed') })
     }
@@ -1297,7 +1298,15 @@ const PayoutsSection: FC<
       }
     >
       <div className="cf-toolbar">
-        <select aria-label="Payouts cycle" value={cycleId} onChange={e => setChosenId(Number(e.target.value))}>
+        <select
+          aria-label="Payouts cycle"
+          value={cycleId}
+          disabled={upload.status === 'reading'}
+          onChange={e => {
+            setChosenId(Number(e.target.value))
+            setUpload({ status: 'idle' })
+          }}
+        >
           {closed.map(cycle => (
             <option key={cycle.id} value={cycle.id}>
               Cycle {cycle.id}: {formatDay(cycle.start_at)} → {formatDay(cycle.end_at)}
@@ -1419,14 +1428,14 @@ const PayoutsSection: FC<
       )}
       {upload.status === 'preview' && (
         <PayoutPreviewDialog
-          cycleId={cycleId}
+          cycleId={upload.cycleId}
           rows={upload.rows}
           preview={upload.preview}
           authenticatedFetch={authenticatedFetch}
           onClose={() => setUpload({ status: 'idle' })}
           onRecorded={inserted => {
             setUpload({ status: 'idle' })
-            onWritten(`${inserted} payment${inserted === 1 ? '' : 's'} recorded for cycle ${cycleId}`)
+            onWritten(`${inserted} payment${inserted === 1 ? '' : 's'} recorded for cycle ${upload.cycleId}`)
           }}
         />
       )}
@@ -1442,7 +1451,9 @@ const PayoutPreviewDialog: FC<{
   authenticatedFetch: AuthenticatedFetch
   onClose: () => void
   onRecorded: (inserted: number) => void
-}> = ({ cycleId, rows, preview, authenticatedFetch, onClose, onRecorded }) => {
+}> = ({ cycleId, rows, preview: first, authenticatedFetch, onClose, onRecorded }) => {
+  // Replaced by the service's own when it refuses the rows at Record, with what changed since.
+  const [preview, setPreview] = useState(first)
   const [problemsOnly, setProblemsOnly] = useState(false)
   const [saving, setSaving] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
@@ -1454,7 +1465,12 @@ const PayoutPreviewDialog: FC<{
     setFailure(null)
     try {
       const result = await recordPayouts(authenticatedFetch, cycleId, rows)
-      onRecorded(result.inserted)
+      if (result.recorded) {
+        onRecorded(result.upload.inserted)
+        return
+      }
+      setPreview(result.preview)
+      setSaving(false)
     } catch (err) {
       setFailure(errorMessage(err, 'The payments were not recorded'))
       setSaving(false)
