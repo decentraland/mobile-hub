@@ -131,7 +131,6 @@ export interface PayoutPreviewRow extends PayoutRow {
   world: string | null
   base_position: string | null
   creator: { address: string; first_name: string; last_name: string } | null
-  recorded: boolean
   errors: PayoutRowIssue[]
   warnings: PayoutRowIssue[]
 }
@@ -140,14 +139,13 @@ export interface PayoutPreview {
   cycle_id: number
   rows: PayoutPreviewRow[]
   new_rows: number
-  recorded_rows: number
   error_rows: number
   total_usdc: number
   warnings: string[]
 }
 
 export interface PayoutUpload {
-  upload_id: string | null
+  upload_id: string
   inserted: number
   total_usdc: number
 }
@@ -327,7 +325,7 @@ export const previewPayouts = (
 ): Promise<PayoutPreview> =>
   sendJson<PayoutPreview>(authenticatedFetch, 'POST', `${ADMIN}/cycles/${cycleId}/payouts/preview`, { rows })
 
-/** Records every row or none. Rows already recorded identically are skipped, so a retry is safe. */
+/** Records every row or none. A cycle takes one upload: a second one is refused until the first is removed. */
 export const recordPayouts = (
   authenticatedFetch: AuthenticatedFetch,
   cycleId: number,

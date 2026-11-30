@@ -1275,23 +1275,25 @@ const PayoutsSection: FC<
   return (
     <Section
       title="Payouts"
-      hint="What each closed cycle paid, per place. Upload a CSV with place_id, amount_usdc, tx_url and paid_to; it is previewed before anything is recorded."
+      hint="What each closed cycle paid, per place. A cycle takes one upload: a CSV with place_id, amount_usdc, tx_url and paid_to, previewed before anything is recorded."
       action={
-        <label className={`cf-button-primary cf-file-button ${upload.status === 'reading' ? 'cf-file-button-busy' : ''}`}>
-          {upload.status === 'reading' ? 'Reading…' : 'Upload payments'}
-          <input
-            aria-label="Payments CSV"
-            type="file"
-            accept=".csv,text/csv"
-            disabled={upload.status === 'reading'}
-            onChange={e => {
-              const file = e.target.files?.[0]
-              // Cleared so choosing the same file again, once fixed, fires another change.
-              e.target.value = ''
-              if (file) void readFile(file)
-            }}
-          />
-        </label>
+        data && paid.length === 0 && (
+          <label className={`cf-button-primary cf-file-button ${upload.status === 'reading' ? 'cf-file-button-busy' : ''}`}>
+            {upload.status === 'reading' ? 'Reading…' : 'Upload payments'}
+            <input
+              aria-label="Payments CSV"
+              type="file"
+              accept=".csv,text/csv"
+              disabled={upload.status === 'reading'}
+              onChange={e => {
+                const file = e.target.files?.[0]
+                // Cleared so choosing the same file again, once fixed, fires another change.
+                e.target.value = ''
+                if (file) void readFile(file)
+              }}
+            />
+          </label>
+        )
       }
     >
       <div className="cf-toolbar">
@@ -1376,7 +1378,8 @@ const PayoutsSection: FC<
           </table>
           {uploads.length > 0 && (
             <>
-              <h3>Uploads</h3>
+              <h3>Upload</h3>
+              <p className="cf-hint">This cycle has its payments. To record a different file, remove this upload first.</p>
               <ul className="cf-list">
                 {uploads.map(item => (
                   <li key={item.id}>
@@ -1468,7 +1471,7 @@ const PayoutPreviewDialog: FC<{
       ) : (
         <p className="cf-modal-subject">
           {preview.new_rows} payment{preview.new_rows === 1 ? '' : 's'} to record, {formatUsdc(preview.total_usdc)}
-          {preview.recorded_rows > 0 && `. ${preview.recorded_rows} already recorded and skipped`}.
+          .
         </p>
       )}
       {preview.warnings.map(warning => (
@@ -1533,8 +1536,7 @@ const PayoutPreviewDialog: FC<{
                       {issue.message}
                     </div>
                   ))}
-                  {row.errors.length === 0 &&
-                    (row.recorded ? <span className="cf-muted">already recorded</span> : <span className="cf-issue-ok">ready</span>)}
+                  {row.errors.length === 0 && <span className="cf-issue-ok">ready</span>}
                 </td>
               </tr>
             ))}

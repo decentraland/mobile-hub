@@ -156,7 +156,6 @@ describe('CreatorFundPage', () => {
       world: null,
       base_position: '52,-18',
       creator: { address: ADA.address, first_name: 'Ada', last_name: 'Lovelace' },
-      recorded: false,
       errors: [],
       warnings: [],
     }
@@ -166,7 +165,6 @@ describe('CreatorFundPage', () => {
         cycle_id: 1,
         rows,
         new_rows: rows.length - refused,
-        recorded_rows: 0,
         error_rows: refused,
         total_usdc: 212.4,
         warnings: [],
@@ -210,6 +208,24 @@ describe('CreatorFundPage', () => {
       expect(within(dialog).getByText('Place not found. Check the id.')).toBeTruthy()
       expect(within(dialog).getByRole('alert').textContent).toMatch(/1 of 1 rows cannot be recorded/)
       expect(within(dialog).getByRole('button', { name: 'Record payments' })).toHaveProperty('disabled', true)
+    })
+
+    it('offers no upload for a cycle that already has its payments', async () => {
+      const paid: api.AdminCyclePayout = {
+        place_id: 'arcade',
+        address: ADA.address,
+        first_name: 'Ada',
+        last_name: 'Lovelace',
+        title: 'Neon Arcade',
+        world: null,
+        base_position: '52,-18',
+        payout: { amount_usdc: 212.4, tx_url: ROW.tx_url, paid_to: ROW.paid_to, upload_id: 'u', uploaded_at: CLOSED.end_at, uploaded_by: ADA.address },
+      }
+      vi.mocked(api.getCyclePayouts).mockResolvedValue({ cycle: CLOSED, paid_usdc: 212.4, places: [paid] })
+      render(<CreatorFundPage />)
+
+      expect(await screen.findByText(/remove this upload first/)).toBeTruthy()
+      expect(screen.queryByLabelText('Payments CSV')).toBeNull()
     })
 
     it('refuses a file without the columns before asking the service', async () => {
