@@ -222,6 +222,28 @@ describe('CreatorFundPage', () => {
     })
   })
 
+  it('folds a section to its header and keeps it folded on the next visit', async () => {
+    localStorage.clear()
+    const { unmount } = render(<CreatorFundPage />)
+    expect(await screen.findByText('Ada Lovelace')).toBeTruthy()
+
+    await userEvent.click(screen.getByRole('button', { name: /^Creators \(1\)/ }))
+
+    expect(screen.queryByText('Ada Lovelace')).toBeNull()
+    expect(screen.getByText('running')).toBeTruthy()
+
+    unmount()
+    render(<CreatorFundPage />)
+
+    const creators = await screen.findByRole('button', { name: /^Creators \(1\)/ })
+    expect(creators.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('Ada Lovelace')).toBeNull()
+
+    await userEvent.click(creators)
+    expect(screen.getByText('Ada Lovelace')).toBeTruthy()
+    localStorage.clear()
+  })
+
   it('shows the load error with a Retry that refetches', async () => {
     vi.mocked(api.getCreators).mockRejectedValueOnce(new Error('Forbidden'))
     render(<CreatorFundPage />)
