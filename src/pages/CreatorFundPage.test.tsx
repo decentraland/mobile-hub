@@ -15,6 +15,8 @@ const RUNNING: api.Cycle = {
   start_at: '2026-11-01T00:00:00.000Z',
   end_at: '2026-11-15T00:00:00.000Z',
   pool_usdc: 10000,
+  payout_at: null,
+  leaderboard_published_at: null,
   status: 'running',
 }
 
@@ -142,6 +144,196 @@ describe('CreatorFundPage', () => {
     expect(screen.getByText('Must be after the start')).toBeTruthy()
     expect(screen.queryByRole('dialog', { name: 'Create cycle 3' })).toBeNull()
     expect(api.putCycle).not.toHaveBeenCalled()
+  })
+
+  describe('with a closed cycle to pay', () => {
+    const CLOSED: api.Cycle = { ...RUNNING, id: 1, start_at: '2026-10-01T00:00:00.000Z', end_at: '2026-10-15T00:00:00.000Z', status: 'closed' }
+    const ROW: api.PayoutRow = { place_id: 'arcade', amount_usdc: '212.40', tx_url: 'https://polygonscan.com/tx/0xabc', paid_to: '0xAAA' }
+    const RESOLVED: api.PayoutPreviewRow = {
+      ...ROW,
+      row: 1,
+      title: 'Neon Arcade',
+      world: null,
+      base_position: '52,-18',
+      creator: { address: ADA.address, first_name: 'Ada', last_name: 'Lovelace' },
+      errors: [],
+      warnings: [],
+    }
+    const preview = (rows: api.PayoutPreviewRow[]): api.PayoutPreview => {
+      const refused = rows.filter(row => row.errors.length > 0).length
+      return {
+        cycle_id: 1,
+        rows,
+        new_rows: rows.length - refused,
+        error_rows: refused,
+        total_usdc: 212.4,
+        warnings: [],
+      }
+    }
+    const upload = async (csv: string) =>
+      userEvent.upload(await screen.findByLabelText('Payments CSV'), new File([csv], 'payments.csv', { type: 'text/csv' }))
+
+    beforeEach(() => {
+      vi.mocked(api.getCycles).mockResolvedValue([CLOSED, { ...RUNNING, id: 2 }])
+      vi.mocked(api.getCyclePayouts).mockResolvedValue({ cycle: CLOSED, paid_usdc: 0, places: [] })
+    })
+
+    it('records an uploaded CSV only from its preview, then reloads the cycle', async () => {
+      vi.mocked(api.previewPayouts).mockResolvedValue(preview([RESOLVED]))
+      vi.mocked(api.recordPayouts).mockResolvedValue({ recorded: true, upload: { upload_id: 'u', inserted: 1, total_usdc: 212.4 } })
+      render(<CreatorFundPage />)
+
+      await upload(`place_id,amount_usdc,tx_url,paid_to\n${ROW.place_id},${ROW.amount_usdc},${ROW.tx_url},${ROW.paid_to}\n`)
+
+      const dialog = await screen.findByRole('dialog', { name: 'Payments for cycle 1' })
+      expect(api.previewPayouts).toHaveBeenCalledWith(authenticatedFetch, 1, [ROW])
+      expect(within(dialog).getByText('Neon Arcade')).toBeTruthy()
+      expect(api.recordPayouts).not.toHaveBeenCalled()
+
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Record 1 payment' }))
+
+      expect(api.recordPayouts).toHaveBeenCalledWith(authenticatedFetch, 1, [ROW])
+      expect(await screen.findByRole('status')).toHaveProperty('textContent', '1 payment recorded for cycle 1')
+      await waitFor(() => expect(api.getCyclePayouts).toHaveBeenCalledTimes(2))
+    })
+
+    it('shows why a row is refused and will not record the file', async () => {
+      const refused = { ...RESOLVED, title: null, creator: null, errors: [{ code: 'place_not_found', message: 'Place not found. Check the id.' }] }
+      vi.mocked(api.previewPayouts).mockResolvedValue(preview([refused]))
+      render(<CreatorFundPage />)
+
+      await upload(`place_id,amount_usdc,tx_url,paid_to\nnowhere,5,${ROW.tx_url},${ROW.paid_to}\n`)
+
+      const dialog = await screen.findByRole('dialog', { name: 'Payments for cycle 1' })
+      expect(within(dialog).getByText('Place not found. Check the id.')).toBeTruthy()
+      expect(within(dialog).getByRole('alert').textContent).toMatch(/1 of 1 rows cannot be recorded/)
+      expect(within(dialog).getByRole('button', { name: 'Record payments' })).toHaveProperty('disabled', true)
+    })
+
+    it('keeps an upload on the cycle it was previewed against: the picker is locked while it reads', async () => {
+      const OLDER: api.Cycle = { ...CLOSED, id: 3, start_at: '2026-09-01T00:00:00.000Z', end_at: '2026-09-15T00:00:00.000Z' }
+      vi.mocked(api.getCycles).mockResolvedValue([OLDER, CLOSED])
+      let answer: (preview: api.PayoutPreview) => void = () => undefined
+      vi.mocked(api.previewPayouts).mockReturnValue(new Promise(resolve => (answer = resolve)))
+      vi.mocked(api.recordPayouts).mockResolvedValue({ recorded: true, upload: { upload_id: 'u', inserted: 1, total_usdc: 212.4 } })
+      render(<CreatorFundPage />)
+
+      await upload(`place_id,amount_usdc,tx_url,paid_to\n${ROW.place_id},${ROW.amount_usdc},${ROW.tx_url},${ROW.paid_to}\n`)
+      const picker = screen.getByLabelText('Payouts cycle')
+      await waitFor(() => expect(picker).toHaveProperty('disabled', true))
+
+      answer(preview([RESOLVED]))
+      const dialog = await screen.findByRole('dialog', { name: 'Payments for cycle 1' })
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Record 1 payment' }))
+
+      expect(api.recordPayouts).toHaveBeenCalledWith(authenticatedFetch, 1, [ROW])
+    })
+
+    it('shows the reasons when the service refuses the rows at Record, instead of a bare refusal', async () => {
+      const refused = { ...RESOLVED, errors: [{ code: 'creator_suspended', message: 'The creator is suspended and cannot be paid.' }] }
+      vi.mocked(api.previewPayouts).mockResolvedValue(preview([RESOLVED]))
+      vi.mocked(api.recordPayouts).mockResolvedValue({ recorded: false, preview: preview([refused]) })
+      render(<CreatorFundPage />)
+
+      await upload(`place_id,amount_usdc,tx_url,paid_to\n${ROW.place_id},${ROW.amount_usdc},${ROW.tx_url},${ROW.paid_to}\n`)
+      const dialog = await screen.findByRole('dialog', { name: 'Payments for cycle 1' })
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Record 1 payment' }))
+
+      expect(await within(dialog).findByText('The creator is suspended and cannot be paid.')).toBeTruthy()
+      expect(within(dialog).getByRole('button', { name: 'Record payments' })).toHaveProperty('disabled', true)
+      expect(api.getCyclePayouts).toHaveBeenCalledTimes(1)
+    })
+
+    describe('once the cycle is paid', () => {
+      const PAID: api.AdminCyclePayout = {
+        place_id: 'arcade',
+        address: ADA.address,
+        first_name: 'Ada',
+        last_name: 'Lovelace',
+        title: 'Neon Arcade',
+        world: null,
+        base_position: '52,-18',
+        payout: { amount_usdc: 212.4, tx_url: ROW.tx_url, paid_to: ROW.paid_to, upload_id: 'upload-1', uploaded_at: CLOSED.end_at, uploaded_by: ADA.address },
+      }
+
+      beforeEach(() => {
+        vi.mocked(api.getCyclePayouts).mockResolvedValue({ cycle: CLOSED, paid_usdc: 212.4, places: [PAID] })
+      })
+
+      it('removes its upload only after the confirm dialog', async () => {
+        vi.mocked(api.removePayoutUpload).mockResolvedValue(undefined)
+        render(<CreatorFundPage />)
+
+        await userEvent.click(await screen.findByRole('button', { name: /^Remove upload of/ }))
+        expect(api.removePayoutUpload).not.toHaveBeenCalled()
+
+        await userEvent.click(within(screen.getByRole('dialog', { name: 'Remove upload' })).getByRole('button', { name: 'Remove payments' }))
+
+        expect(api.removePayoutUpload).toHaveBeenCalledWith(authenticatedFetch, 1, 'upload-1')
+      })
+
+      it('publishes the leaderboard after warning that the amounts become public', async () => {
+        vi.mocked(api.setLeaderboardPublished).mockResolvedValue(CLOSED)
+        render(<CreatorFundPage />)
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Publish leaderboard' }))
+        const dialog = screen.getByRole('dialog', { name: 'Publish the leaderboard of cycle 1' })
+        expect(within(dialog).getByText(/what each earned/)).toBeTruthy()
+
+        await userEvent.click(within(dialog).getByRole('button', { name: 'Publish leaderboard' }))
+
+        expect(api.setLeaderboardPublished).toHaveBeenCalledWith(authenticatedFetch, 1, true)
+      })
+    })
+
+    it('offers no upload for a cycle that already has its payments', async () => {
+      const paid: api.AdminCyclePayout = {
+        place_id: 'arcade',
+        address: ADA.address,
+        first_name: 'Ada',
+        last_name: 'Lovelace',
+        title: 'Neon Arcade',
+        world: null,
+        base_position: '52,-18',
+        payout: { amount_usdc: 212.4, tx_url: ROW.tx_url, paid_to: ROW.paid_to, upload_id: 'u', uploaded_at: CLOSED.end_at, uploaded_by: ADA.address },
+      }
+      vi.mocked(api.getCyclePayouts).mockResolvedValue({ cycle: CLOSED, paid_usdc: 212.4, places: [paid] })
+      render(<CreatorFundPage />)
+
+      expect(await screen.findByText(/remove this upload first/)).toBeTruthy()
+      expect(screen.queryByLabelText('Payments CSV')).toBeNull()
+    })
+
+    it('refuses a file without the columns before asking the service', async () => {
+      render(<CreatorFundPage />)
+
+      await upload('scene,amount\narcade,5\n')
+
+      expect((await screen.findByRole('alert')).textContent).toMatch(/missing place_id, amount_usdc, tx_url, paid_to/)
+      expect(api.previewPayouts).not.toHaveBeenCalled()
+    })
+  })
+
+  it('folds a section to its header and keeps it folded on the next visit', async () => {
+    localStorage.clear()
+    const { unmount } = render(<CreatorFundPage />)
+    expect(await screen.findByText('Ada Lovelace')).toBeTruthy()
+
+    await userEvent.click(screen.getByRole('button', { name: /^Creators \(1\)/ }))
+
+    expect(screen.queryByText('Ada Lovelace')).toBeNull()
+    expect(screen.getByText('running')).toBeTruthy()
+
+    unmount()
+    render(<CreatorFundPage />)
+
+    const creators = await screen.findByRole('button', { name: /^Creators \(1\)/ })
+    expect(creators.getAttribute('aria-expanded')).toBe('false')
+    expect(screen.queryByText('Ada Lovelace')).toBeNull()
+
+    await userEvent.click(creators)
+    expect(screen.getByText('Ada Lovelace')).toBeTruthy()
+    localStorage.clear()
   })
 
   it('shows the load error with a Retry that refetches', async () => {
