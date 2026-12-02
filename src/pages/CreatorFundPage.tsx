@@ -1596,7 +1596,7 @@ const SweepSection: FC<SectionProps> = ({ authenticatedFetch, ask }) => {
   return (
     <Section
       title="Sweep"
-      hint="Records every enrolled creator's places for the running cycle. Runs hourly on its own; run it now after publishing terms or changing exclusions."
+      hint="Records every enrolled creator's places for the running cycle. Runs hourly on its own; run it now after changing exclusions."
       action={
         <button
           className="cf-button-secondary"
