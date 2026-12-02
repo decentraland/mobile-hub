@@ -125,7 +125,7 @@ describe('CreatorFundPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Review' }))
 
     const dialog = screen.getByRole('dialog', { name: 'Publish terms version 2' })
-    expect(within(dialog).getByText(/terms outdated/)).toBeTruthy()
+    expect(within(dialog).getByText(/keep earning/)).toBeTruthy()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Publish' }))
 
     await waitFor(() =>
