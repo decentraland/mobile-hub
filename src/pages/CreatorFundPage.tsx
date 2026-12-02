@@ -622,7 +622,7 @@ const TermsEditor: FC<{
         { label: 'Length', before: current ? `${current.content.length} characters` : undefined, after: `${content.length} characters` },
       ],
       warning: current
-        ? 'Every enrolled creator drops to "terms outdated" until they accept this version in Creator Hub. Their places earn nothing in the meantime.'
+        ? 'Creator Hub asks every enrolled creator to accept this version. Their places keep earning in the meantime.'
         : undefined,
       success: `Terms v${version} published`,
       run: () => publishTerms(authenticatedFetch, version, { title: title.trim(), content }).then(() => undefined),
@@ -1596,7 +1596,7 @@ const SweepSection: FC<SectionProps> = ({ authenticatedFetch, ask }) => {
   return (
     <Section
       title="Sweep"
-      hint="Records every enrolled creator's places for the running cycle. Runs hourly on its own; run it now after publishing terms or changing exclusions."
+      hint="Records every enrolled creator's places for the running cycle. Runs hourly on its own; run it now after changing exclusions."
       action={
         <button
           className="cf-button-secondary"
